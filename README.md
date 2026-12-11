@@ -15,6 +15,7 @@ A lightweight, standalone frontend addon for [T3 Code](https://github.com/pingdo
   - Toggle from the thread header camera button or Command Palette (`⌘K` → `Export long screenshot` / `导出长截图`).
   - **Click** to toggle individual bubbles (user messages, assistant replies, sent messages, proposed plans); **`Shift + Click`** to select a contiguous range.
   - Tool-call work logs dim automatically while selecting; selection state persists smoothly across virtualized scrolling and always exports in chronological order.
+  - **`html_render` cards are selectable too**: the stored page is re-rendered once (scripts included, in a sandboxed frame) and rasterized into the export, instead of being dropped the way a live iframe would be.
 - **Live Preview & Customization / 实时预览与排版设置**
   - Width presets: **Compact (600px)** · **Standard (720px)** · **Wide (860px)**.
   - Theme modes: **Current theme** (inherits your active T3 Code palette, e.g. Grove / Ocean / Ember / Iris) · **Light** · **Dark**.

@@ -53,7 +53,7 @@ export function isSelectableScreenshotRow(row: MessagesTimelineRow): boolean {
     if (row.message.role === "user") return !isThreadMoveMessage(row.message);
     return false;
   }
-  return row.kind === "sent-message" || row.kind === "proposed-plan";
+  return row.kind === "sent-message" || row.kind === "proposed-plan" || row.kind === "html-render";
 }
 
 export function toggleScreenshotRowSelection(input: {

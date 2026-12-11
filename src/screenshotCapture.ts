@@ -250,10 +250,11 @@ function normalizeFontFamily(value: string): string {
  */
 function collectUsedFontFamilies(root: HTMLElement): ReadonlySet<string> {
   const families = new Set<string>();
-  if (typeof window === "undefined" || !root.isConnected) return families;
+  const win = root.ownerDocument.defaultView;
+  if (win === null || !root.isConnected) return families;
   const elements = [root, ...Array.from(root.querySelectorAll("*")).slice(0, MAX_FONT_SCAN_ELEMENTS)];
   for (const element of elements) {
-    const fontFamily = window.getComputedStyle(element).fontFamily;
+    const fontFamily = win.getComputedStyle(element).fontFamily;
     if (!fontFamily) continue;
     for (const family of fontFamily.split(",")) {
       const normalized = normalizeFontFamily(family);
@@ -324,11 +325,12 @@ async function inlineFontFaceRule(
 }
 
 async function collectDocumentCss(root: HTMLElement): Promise<string> {
+  const doc = root.ownerDocument;
   const families = collectUsedFontFamilies(root);
   const fontCache = new Map<string, string | null>();
   const fontBudget = { bytes: 0 };
   const chunks: string[] = [];
-  const sheets = Array.from(document.styleSheets);
+  const sheets = Array.from(doc.styleSheets);
   for (const sheet of sheets) {
     try {
       const rules = sheet.cssRules;
@@ -365,7 +367,7 @@ async function collectDocumentCss(root: HTMLElement): Promise<string> {
   return chunks.join("\n");
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -383,7 +385,7 @@ async function imageElementToDataUrl(img: HTMLImageElement): Promise<string | nu
   if (src.startsWith("data:")) return src;
   if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
     try {
-      const canvas = document.createElement("canvas");
+      const canvas = img.ownerDocument.createElement("canvas");
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext("2d");
@@ -407,6 +409,7 @@ async function imageElementToDataUrl(img: HTMLImageElement): Promise<string | nu
 async function waitForImages(root: HTMLElement, timeoutMs = 4500): Promise<void> {
   const images = Array.from(root.querySelectorAll("img"));
   if (images.length === 0) return;
+  const win = root.ownerDocument.defaultView;
   await Promise.all(
     images.map(
       (img) =>
@@ -415,7 +418,7 @@ async function waitForImages(root: HTMLElement, timeoutMs = 4500): Promise<void>
             resolve();
             return;
           }
-          const timer = window.setTimeout(() => {
+          const timer = win?.setTimeout(() => {
             cleanup();
             resolve();
           }, timeoutMs);
@@ -424,7 +427,7 @@ async function waitForImages(root: HTMLElement, timeoutMs = 4500): Promise<void>
             resolve();
           };
           const cleanup = () => {
-            window.clearTimeout(timer);
+            if (timer !== undefined) win?.clearTimeout(timer);
             img.removeEventListener("load", done);
             img.removeEventListener("error", done);
           };
@@ -435,17 +438,18 @@ async function waitForImages(root: HTMLElement, timeoutMs = 4500): Promise<void>
   );
 }
 
-function nextAnimationFrame(): Promise<void> {
+function nextAnimationFrame(win: Window = window): Promise<void> {
   return new Promise((resolve) => {
-    window.requestAnimationFrame(() => resolve());
+    win.requestAnimationFrame(() => resolve());
   });
 }
 
-async function waitForPendingPlaceholders(root: HTMLElement, timeoutMs = 2500): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
+async function waitForPendingPlaceholders(root: HTMLElement, timeoutMs = 5000): Promise<void> {
+  const win = root.ownerDocument.defaultView ?? window;
+  const deadline = win.performance.now() + timeoutMs;
+  while (win.performance.now() < deadline) {
     if (!root.querySelector("[data-screenshot-pending='true']")) return;
-    await nextAnimationFrame();
+    await nextAnimationFrame(win);
   }
 }
 
@@ -475,22 +479,24 @@ export async function captureElementToPngBlob(
     readonly preferredScale?: number;
   },
 ): Promise<CapturedScreenshotResult> {
-  if (document.fonts?.ready) {
+  const ownerDoc = element.ownerDocument;
+  const ownerWin = ownerDoc.defaultView ?? window;
+  if (ownerDoc.fonts?.ready) {
     try {
-      await document.fonts.ready;
+      await ownerDoc.fonts.ready;
     } catch {
       // Ignore font readiness errors.
     }
   }
   await waitForPendingPlaceholders(element);
   await waitForImages(element);
-  await nextAnimationFrame();
-  await nextAnimationFrame();
+  await nextAnimationFrame(ownerWin);
+  await nextAnimationFrame(ownerWin);
 
   const rect = element.getBoundingClientRect();
   const width = Math.max(1, Math.ceil(rect.width));
   const height = Math.max(1, Math.ceil(Math.max(rect.height, element.scrollHeight)));
-  const preferredScale = options?.preferredScale ?? Math.max(window.devicePixelRatio || 2, 2);
+  const preferredScale = options?.preferredScale ?? Math.max(ownerWin.devicePixelRatio || 2, 2);
   const scale = resolveScreenshotCanvasScale(width, height, preferredScale);
 
   const clone = element.cloneNode(true) as HTMLElement;
@@ -523,7 +529,7 @@ export async function captureElementToPngBlob(
     const cloneCanvas = cloneCanvases[index];
     if (!cloneCanvas) return;
     try {
-      const replacement = document.createElement("img");
+      const replacement = cloneCanvas.ownerDocument.createElement("img");
       replacement.src = liveCanvas.toDataURL("image/png");
       replacement.className = cloneCanvas.className;
       replacement.style.cssText = cloneCanvas.style.cssText;
@@ -536,20 +542,19 @@ export async function captureElementToPngBlob(
   const documentCss = await collectDocumentCss(element);
   const theme = options?.resolvedTheme;
 
+  const ownerRoot = ownerDoc.documentElement;
   const rootClassName = theme
     ? theme.appearance === "dark"
       ? "dark"
       : ""
-    : document.documentElement.className;
-  const rootThemeId = theme ? theme.themeId : (document.documentElement.dataset.themeId ?? null);
-  const rootThemeSelected = theme
-    ? theme.themeSelected
-    : document.documentElement.dataset.themeSelected === "true";
+    : ownerRoot.className;
+  const rootThemeId = theme ? theme.themeId : (ownerRoot.dataset.themeId ?? null);
+  const rootThemeSelected = theme ? theme.themeSelected : ownerRoot.dataset.themeSelected === "true";
   const rootVarStyle = theme
     ? Object.entries(theme.cssVariables)
         .map(([key, value]) => `${key}:${value}`)
         .join(";")
-    : document.documentElement.style.cssText;
+    : ownerRoot.style.cssText;
 
   const xhtmlRoot = document.createElementNS("http://www.w3.org/1999/xhtml", "html");
   if (rootClassName) xhtmlRoot.setAttribute("class", rootClassName);

@@ -8,10 +8,12 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { useMessages } from "gt-react";
 import { FileTextIcon } from "lucide-react";
-import { Suspense, type CSSProperties, type Ref } from "react";
+import { Suspense, type CSSProperties, type Ref, useEffect, useState } from "react";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { resolveUserMessageContext } from "~/lib/composerContextRecords";
 import { cn } from "~/lib/utils";
 import { selectMessageImageResources } from "~/session-logic";
@@ -21,7 +23,8 @@ import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { isFileAttachment, isImageAttachment } from "~/types";
 import ChatMarkdown from "../ChatMarkdown";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import type { ResolvedScreenshotTheme } from "./screenshotCapture";
+import { captureHtmlRenderToImage, type HtmlRenderImage } from "./htmlRenderCapture";
+import { resolveScreenshotTheme, type ResolvedScreenshotTheme } from "./screenshotCapture";
 import {
   SCREENSHOT_WIDTH_BY_PRESET,
   type ScreenshotExportCopy,
@@ -302,6 +305,88 @@ function ScreenshotPlanBubble({
   );
 }
 
+function ScreenshotHtmlRenderBubble({
+  row,
+  environmentId,
+  width,
+  themeMode,
+  appearance,
+}: {
+  readonly row: Extract<MessagesTimelineRow, { kind: "html-render" }>;
+  readonly environmentId: EnvironmentId;
+  readonly width: number;
+  readonly themeMode: ScreenshotExportOptions["themeMode"];
+  readonly appearance: "light" | "dark";
+}) {
+  const htmlRender = row.htmlRender;
+  const fileName = htmlRenderFileName(htmlRender.title);
+  const assetUrl = useLongLivedAssetUrl(environmentId, {
+    _tag: "attachment",
+    attachmentId: htmlRender.attachmentId,
+    fileName,
+    mimeType: "text/html",
+    disposition: "inline",
+  });
+  const src = assetUrl._tag === "Success" ? assetUrl.url : null;
+  const [image, setImage] = useState<HtmlRenderImage | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the stored HTML render attachment and rasterizes it once for the export
+  useEffect(() => {
+    if (src === null) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await fetch(src);
+      if (!response.ok) throw new Error(`HTML render request failed (${response.status}).`);
+      const html = await response.text();
+      const theme = resolveScreenshotTheme(themeMode, appearance);
+      const rootStyle = getComputedStyle(document.documentElement);
+      const shot = await captureHtmlRenderToImage({
+        html,
+        width,
+        appearance: theme.appearance,
+        themeVariables: theme.cssVariables,
+        fontFamilySans:
+          rootStyle.getPropertyValue("--font-sans").trim() ||
+          getComputedStyle(document.body).fontFamily,
+        fontFamilyMono:
+          rootStyle.getPropertyValue("--font-mono").trim() ||
+          "ui-monospace, SFMono-Regular, monospace",
+      });
+      if (!cancelled) setImage(shot);
+    })().catch(() => {
+      if (!cancelled) setFailed(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, width, themeMode, appearance]);
+
+  if (image !== null) {
+    return (
+      <img
+        src={image.dataUrl}
+        alt={htmlRender.title}
+        draggable={false}
+        className="block w-full rounded-lg"
+        style={{ aspectRatio: `${image.width} / ${image.height}` }}
+      />
+    );
+  }
+
+  return (
+    <div
+      {...(failed ? {} : { "data-screenshot-pending": "true" })}
+      className="flex min-h-20 flex-col justify-center gap-1.5 rounded-lg border border-border/70 bg-card/60 px-4 py-5"
+    >
+      <span className="inline-flex w-fit items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+        HTML
+      </span>
+      <span className="text-sm font-medium text-foreground/85 break-words">{htmlRender.title}</span>
+    </div>
+  );
+}
+
 export function ThreadScreenshotCard({
   ref,
   rows,
@@ -380,6 +465,18 @@ export function ThreadScreenshotCard({
                   includeTimestamps={options.includeTimestamps}
                   timestampFormat={timestampFormat}
                   assistantAuthor={copy.assistantAuthor}
+                />
+              );
+            }
+            if (row.kind === "html-render") {
+              return (
+                <ScreenshotHtmlRenderBubble
+                  key={`${row.id}:${options.themeMode}:${resolvedTheme.appearance}:${resolvedTheme.themeId ?? ""}`}
+                  row={row}
+                  environmentId={environmentId}
+                  width={widthPx - 48}
+                  themeMode={options.themeMode}
+                  appearance={resolvedTheme.appearance}
                 />
               );
             }

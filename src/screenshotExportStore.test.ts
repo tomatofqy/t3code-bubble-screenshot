@@ -53,6 +53,13 @@ describe("screenshotExportStore logic", () => {
     ).toBe(true);
     expect(
       isSelectableScreenshotRow({
+        kind: "html-render",
+        id: "h1",
+        htmlRender: { attachmentId: "a1", title: "Chart", height: 320 },
+      } as unknown as MessagesTimelineRow),
+    ).toBe(true);
+    expect(
+      isSelectableScreenshotRow({
         kind: "work",
         id: "w1",
       } as unknown as MessagesTimelineRow),

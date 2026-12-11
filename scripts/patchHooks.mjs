@@ -12,6 +12,7 @@ export const PLUGIN_FILES = [
   "screenshotExportStore.test.ts",
   "screenshotCapture.ts",
   "screenshotCapture.browser.test.tsx",
+  "htmlRenderCapture.ts",
   "ThreadScreenshotCard.tsx",
   "ThreadScreenshotExport.tsx",
 ];
