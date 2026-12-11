@@ -14,7 +14,8 @@ import {
 
 const XML_INVALID_CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
 
-const SCREENSHOT_OVERRIDE_CSS = `
+/** Only the snapshot document needs these: they keep its outer body from constraining the card. */
+const SCREENSHOT_DOCUMENT_CSS = `
 html, body {
   width: auto !important;
   height: auto !important;
@@ -28,6 +29,14 @@ html, body {
   animation: none !important;
   transition: none !important;
 }
+`;
+
+/**
+ * Export-only layout rules. They reflow code and tables, so the snapshot must be laid out with
+ * them *before* its size is measured — applying them only inside the serialized document would
+ * size the canvas for the pre-export layout and cut off whatever grew.
+ */
+const SCREENSHOT_CARD_CSS = `
 [data-screenshot-hide="true"] {
   display: none !important;
 }
@@ -45,6 +54,28 @@ html, body {
 [data-screenshot-export-card="true"] pre {
   overflow: visible !important;
   scrollbar-width: none !important;
+}
+/* A table that scrolls in chat would be cut at the card edge in a still image, so let it
+   reflow to the export width instead of keeping its scroll viewport. */
+[data-screenshot-export-card="true"] .chat-markdown-table-container > div,
+[data-screenshot-export-card="true"] .chat-markdown-table-container [data-slot="scroll-area-viewport"] {
+  overflow: visible !important;
+  height: auto !important;
+  max-height: none !important;
+  mask: none !important;
+}
+[data-screenshot-export-card="true"] .chat-markdown-table-container table {
+  width: 100% !important;
+}
+[data-screenshot-export-card="true"] .chat-markdown-table-container :is(th, td) {
+  max-width: none !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+}
+[data-screenshot-export-card="true"] .chat-markdown-table-container [data-slot="scroll-area-scrollbar"],
+[data-screenshot-export-card="true"] .chat-markdown-table-container [data-slot="scroll-area-corner"] {
+  display: none !important;
 }
 `;
 
@@ -495,14 +526,34 @@ export async function captureElementToPngBlob(
 
   const rect = element.getBoundingClientRect();
   const width = Math.max(1, Math.ceil(rect.width));
-  const height = Math.max(1, Math.ceil(Math.max(rect.height, element.scrollHeight)));
-  const preferredScale = options?.preferredScale ?? Math.max(ownerWin.devicePixelRatio || 2, 2);
-  const scale = resolveScreenshotCanvasScale(width, height, preferredScale);
 
   const clone = element.cloneNode(true) as HTMLElement;
   for (const hidden of clone.querySelectorAll("[data-screenshot-hide='true']")) {
     hidden.remove();
   }
+
+  // Measure the copy while it is laid out with the export-only CSS, so a table or code block that
+  // reflows wider/taller than the live card cannot outgrow the canvas.
+  const measureHost = ownerDoc.createElement("div");
+  measureHost.setAttribute("aria-hidden", "true");
+  measureHost.style.cssText = `position:fixed;left:-100000px;top:0;width:${width}px;pointer-events:none;z-index:-1;`;
+  const measureStyle = ownerDoc.createElement("style");
+  measureStyle.textContent = SCREENSHOT_CARD_CSS;
+  measureHost.appendChild(clone);
+  ownerDoc.head.appendChild(measureStyle);
+  ownerDoc.body.appendChild(measureHost);
+  let height = 1;
+  try {
+    const cloneRect = clone.getBoundingClientRect();
+    height = Math.max(1, Math.ceil(Math.max(cloneRect.height, clone.scrollHeight)));
+  } finally {
+    clone.remove();
+    measureHost.remove();
+    measureStyle.remove();
+  }
+
+  const preferredScale = options?.preferredScale ?? Math.max(ownerWin.devicePixelRatio || 2, 2);
+  const scale = resolveScreenshotCanvasScale(width, height, preferredScale);
 
   // Inline every <img> as a data URI so the SVG foreignObject never drops or taints images.
   const liveImages = Array.from(element.querySelectorAll("img"));
@@ -564,7 +615,7 @@ export async function captureElementToPngBlob(
 
   const head = document.createElementNS("http://www.w3.org/1999/xhtml", "head");
   const styleEl = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
-  styleEl.textContent = `${documentCss}\n${SCREENSHOT_OVERRIDE_CSS}`;
+  styleEl.textContent = `${documentCss}\n${SCREENSHOT_DOCUMENT_CSS}\n${SCREENSHOT_CARD_CSS}`;
   head.appendChild(styleEl);
 
   const body = document.createElementNS("http://www.w3.org/1999/xhtml", "body");

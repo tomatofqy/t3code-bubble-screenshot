@@ -171,6 +171,13 @@ async function rasterizeStaticHtml(
     // Shrink the viewport first: at the default height a short page reports the frame's height.
     frame.style.height = "10px";
     await delay(50);
+    // A page wider than the card (a wide table, a fixed-width figure) would be cut at the frame
+    // edge, so render at its own width and let the export scale the still image down to fit.
+    const contentWidth = Math.max(width, Math.ceil(doc.documentElement.scrollWidth));
+    if (contentWidth > width) {
+      frame.style.width = `${contentWidth}px`;
+      await delay(80);
+    }
     const contentHeight = Math.max(1, doc.documentElement.scrollHeight);
     frame.style.height = `${contentHeight + 1}px`;
     await delay(100);
