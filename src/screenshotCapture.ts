@@ -444,7 +444,7 @@ function nextAnimationFrame(win: Window = window): Promise<void> {
   });
 }
 
-async function waitForPendingPlaceholders(root: HTMLElement, timeoutMs = 5000): Promise<void> {
+async function waitForPendingPlaceholders(root: HTMLElement, timeoutMs = 10000): Promise<void> {
   const win = root.ownerDocument.defaultView ?? window;
   const deadline = win.performance.now() + timeoutMs;
   while (win.performance.now() < deadline) {
