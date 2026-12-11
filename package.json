@@ -1,0 +1,30 @@
+{
+  "name": "t3code-bubble-screenshot",
+  "version": "0.1.0",
+  "description": "Select specific conversation bubbles in T3 Code and export them as crisp 2x Retina long PNG screenshots.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "t3code-bubble-screenshot": "./scripts/apply.mjs"
+  },
+  "scripts": {
+    "apply": "node scripts/apply.mjs",
+    "remove": "node scripts/remove.mjs",
+    "test": "node --test tests/patchHooks.test.mjs"
+  },
+  "keywords": [
+    "t3code",
+    "t3-code",
+    "screenshot",
+    "long-screenshot",
+    "export",
+    "custom-frontend"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tomatofqy/t3code-bubble-screenshot.git"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
