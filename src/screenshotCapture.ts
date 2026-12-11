@@ -234,13 +234,99 @@ export function resolveScreenshotTheme(
   };
 }
 
-function stripExternalFontFaces(cssText: string): string {
-  return cssText.replace(/@font-face\s*\{[^}]*\}/gi, (block) =>
-    /url\(\s*['"]?data:/i.test(block) ? block : "",
-  );
+const FONT_FACE_URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+const FONT_FAMILY_QUOTES = /^['"]|['"]$/g;
+const MAX_EMBEDDED_FONT_BYTES = 6 * 1024 * 1024;
+const MAX_FONT_SCAN_ELEMENTS = 6000;
+
+function normalizeFontFamily(value: string): string {
+  return value.trim().replace(FONT_FAMILY_QUOTES, "").trim().toLowerCase();
 }
 
-async function collectDocumentCss(): Promise<string> {
+/**
+ * Fonts referenced by external URLs are dropped by an SVG-as-image render (no network access),
+ * which silently falls back to a different typeface and changes glyph shapes and line wrapping.
+ * Collect the families actually used by the exported subtree so only those fonts get embedded.
+ */
+function collectUsedFontFamilies(root: HTMLElement): ReadonlySet<string> {
+  const families = new Set<string>();
+  if (typeof window === "undefined" || !root.isConnected) return families;
+  const elements = [root, ...Array.from(root.querySelectorAll("*")).slice(0, MAX_FONT_SCAN_ELEMENTS)];
+  for (const element of elements) {
+    const fontFamily = window.getComputedStyle(element).fontFamily;
+    if (!fontFamily) continue;
+    for (const family of fontFamily.split(",")) {
+      const normalized = normalizeFontFamily(family);
+      if (normalized) families.add(normalized);
+    }
+  }
+  return families;
+}
+
+function rebuildFontFaceRule(rule: CSSFontFaceRule, src: string): string {
+  const declarations: string[] = [];
+  for (let index = 0; index < rule.style.length; index += 1) {
+    const property = rule.style.item(index);
+    if (property === "src") continue;
+    const value = rule.style.getPropertyValue(property);
+    if (value) declarations.push(`${property}: ${value}`);
+  }
+  declarations.push(`src: ${src}`);
+  return `@font-face { ${declarations.join("; ")} }`;
+}
+
+async function inlineFontFaceRule(
+  rule: CSSFontFaceRule,
+  families: ReadonlySet<string>,
+  cache: Map<string, string | null>,
+  budget: { bytes: number },
+): Promise<string | null> {
+  const family = normalizeFontFamily(rule.style.getPropertyValue("font-family"));
+  if (family && families.size > 0 && !families.has(family)) return null;
+
+  const src = rule.style.getPropertyValue("src");
+  if (!src) return null;
+  // Already self-contained (data: URL or local() only) — keep it untouched.
+  if (!/url\(/i.test(src) || /url\(\s*['"]?data:/i.test(src)) return rule.cssText;
+
+  const sources: string[] = [];
+  for (const segment of src.split(",")) {
+    const match = FONT_FACE_URL_PATTERN.exec(segment);
+    FONT_FACE_URL_PATTERN.lastIndex = 0;
+    if (!match) {
+      if (/local\(/i.test(segment)) sources.push(segment.trim());
+      continue;
+    }
+    const sourceUrl = (match[2] ?? "").trim();
+    if (!sourceUrl) continue;
+    let dataUrl = cache.get(sourceUrl);
+    if (dataUrl === undefined) {
+      dataUrl = null;
+      try {
+        const response = await fetch(sourceUrl);
+        if (response.ok) {
+          const blob = await response.blob();
+          if (blob.size > 0 && budget.bytes + blob.size <= MAX_EMBEDDED_FONT_BYTES) {
+            budget.bytes += blob.size;
+            dataUrl = await blobToDataUrl(blob);
+          }
+        }
+      } catch {
+        // Leave the source out; the family falls back like before.
+      }
+      cache.set(sourceUrl, dataUrl);
+    }
+    if (!dataUrl) continue;
+    sources.push(segment.replace(FONT_FACE_URL_PATTERN, `url("${dataUrl}")`).trim());
+  }
+  if (sources.length === 0) return null;
+  return rebuildFontFaceRule(rule, sources.join(", "));
+}
+
+async function collectDocumentCss(root: HTMLElement): Promise<string> {
+  const families = collectUsedFontFamilies(root);
+  const fontCache = new Map<string, string | null>();
+  const fontBudget = { bytes: 0 };
   const chunks: string[] = [];
   const sheets = Array.from(document.styleSheets);
   for (const sheet of sheets) {
@@ -250,11 +336,9 @@ async function collectDocumentCss(): Promise<string> {
       for (let index = 0; index < rules.length; index += 1) {
         const rule = rules.item(index);
         if (!rule) continue;
-        if (
-          typeof CSSFontFaceRule !== "undefined" &&
-          rule instanceof CSSFontFaceRule &&
-          !/url\(\s*['"]?data:/i.test(rule.cssText)
-        ) {
+        if (typeof CSSFontFaceRule !== "undefined" && rule instanceof CSSFontFaceRule) {
+          const inlined = await inlineFontFaceRule(rule, families, fontCache, fontBudget);
+          if (inlined) text += `${inlined}\n`;
           continue;
         }
         text += `${rule.cssText}\n`;
@@ -265,7 +349,12 @@ async function collectDocumentCss(): Promise<string> {
         try {
           const response = await fetch(sheet.href);
           if (response.ok) {
-            chunks.push(stripExternalFontFaces(await response.text()));
+            const text = await response.text();
+            chunks.push(
+              text.replace(/@font-face\s*\{[^}]*\}/gi, (block) =>
+                /url\(\s*['"]?data:/i.test(block) ? block : "",
+              ),
+            );
           }
         } catch {
           // Ignore inaccessible cross-origin stylesheets.
@@ -444,7 +533,7 @@ export async function captureElementToPngBlob(
     }
   });
 
-  const documentCss = await collectDocumentCss();
+  const documentCss = await collectDocumentCss(element);
   const theme = options?.resolvedTheme;
 
   const rootClassName = theme

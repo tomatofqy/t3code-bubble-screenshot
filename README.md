@@ -21,7 +21,7 @@ A lightweight, standalone frontend addon for [T3 Code](https://github.com/pingdo
   - Toggleable **Header**, **Timestamps**, and **Footer**.
 - **High-DPI Pure Client Capture / 纯前端高清出图**
   - **Copy PNG** straight to clipboard (paste directly into Slack / Lark / WeChat) or **Save PNG** with a sanitized filename.
-  - Reuses T3 Code's native `ChatMarkdown`, user bubbles, and image/file attachments; automatically inlines images as `data:` URIs, wraps long code lines, and clamps canvas scale for very tall threads.
+  - Reuses T3 Code's native `ChatMarkdown`, user bubbles, and image/file attachments; automatically inlines images **and the webfonts actually used by the selected bubbles** as `data:` URIs (so Inter / theme typography never silently falls back to a system font), wraps long code lines, and clamps canvas scale for very tall threads.
 - **Clean, Idempotent Installer / 无侵入可逆安装器**
   - Installs via marker-wrapped surgical hooks in only 4 host files — survives upstream line shifts, re-runs idempotently, and uninstalls byte-for-byte cleanly.
 
