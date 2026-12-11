@@ -533,23 +533,28 @@ export async function captureElementToPngBlob(
   }
 
   // Measure the copy while it is laid out with the export-only CSS, so a table or code block that
-  // reflows wider/taller than the live card cannot outgrow the canvas.
-  const measureHost = ownerDoc.createElement("div");
-  measureHost.setAttribute("aria-hidden", "true");
-  measureHost.style.cssText = `position:fixed;left:-100000px;top:0;width:${width}px;pointer-events:none;z-index:-1;`;
-  const measureStyle = ownerDoc.createElement("style");
-  measureStyle.textContent = SCREENSHOT_CARD_CSS;
-  measureHost.appendChild(clone);
-  ownerDoc.head.appendChild(measureStyle);
-  ownerDoc.body.appendChild(measureHost);
+  // reflows wider/taller than the live card cannot outgrow the canvas. A whole page (an
+  // `html_render` document) already is its own layout root, so it is measured as-is.
   let height = 1;
-  try {
-    const cloneRect = clone.getBoundingClientRect();
-    height = Math.max(1, Math.ceil(Math.max(cloneRect.height, clone.scrollHeight)));
-  } finally {
-    clone.remove();
-    measureHost.remove();
-    measureStyle.remove();
+  if (element === ownerDoc.documentElement) {
+    height = Math.max(1, Math.ceil(Math.max(rect.height, element.scrollHeight)));
+  } else {
+    const measureHost = ownerDoc.createElement("div");
+    measureHost.setAttribute("aria-hidden", "true");
+    measureHost.style.cssText = `position:fixed;left:-100000px;top:0;width:${width}px;pointer-events:none;z-index:-1;`;
+    const measureStyle = ownerDoc.createElement("style");
+    measureStyle.textContent = SCREENSHOT_CARD_CSS;
+    measureHost.appendChild(clone);
+    ownerDoc.head.appendChild(measureStyle);
+    ownerDoc.body.appendChild(measureHost);
+    try {
+      const cloneRect = clone.getBoundingClientRect();
+      height = Math.max(1, Math.ceil(Math.max(cloneRect.height, clone.scrollHeight)));
+    } finally {
+      clone.remove();
+      measureHost.remove();
+      measureStyle.remove();
+    }
   }
 
   const preferredScale = options?.preferredScale ?? Math.max(ownerWin.devicePixelRatio || 2, 2);
